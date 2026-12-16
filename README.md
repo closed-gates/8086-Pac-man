@@ -1,14 +1,14 @@
 # Maze Run
 
 A CSE341 maze chase game written in 8086 assembly for EMU8086. Guide the
-yellow `@` through a 31 × 15 maze and avoid four red `X` patrols. You have
+yellow `@` through a 31 × 15 maze and avoid four red `X` enemies. You have
 three lives. Use the tunnels to escape when a gate cuts off your route.
 
 ## Run in EMU8086
 
 1. Open [Ibsan.asm](Ibsan.asm) and choose **Emulate** or press **F5**.
 2. Set **step delay** to **0 ms** and choose **Run**.
-3. Click the emulator screen. Use the **arrow keys** to move one tile per
+3. Click the emulator screen. Use the **arrow keys** or **WASD** to move one tile per
    keypress and **Esc** to quit.
 
 ## How to play
@@ -26,9 +26,9 @@ three lives. Use the tunnels to escape when a gate cuts off your route.
 
 ### Quick check
 
-Run without moving. The left enemy should reach you three times, with
-the counter dropping from 3 to 2 to 1 to 0. Run again and press the up
-arrow at the starting position. The wall should block that move.
+Start with **Left** or **Right** (A or D). Walls block Up and Down at
+spawn. Enemies wait for a successful move at the start of each life.
+Press Right once and stop moving to test collision and respawning.
 
 ## Project status
 
@@ -42,6 +42,42 @@ tunnels, lives and respawning. It uses BIOS interrupts for the display
 | Nafiz | Enemy behavior, power pellets and speed boosts |
 | Sakib | Pellet collection, levels, scoring and leaderboard |
 
-The four simple patrols let you test collisions while the remaining features
-are in development.
+## Nafiz's features
+
+The four enemies start at different locations and take turns moving.
+
+| Starting location | Behavior |
+| --- | --- |
+| Left of the player | Chases the player by favoring nearby tiles closer to them. |
+| Right of the player | Patrols the middle row through the side tunnels and reverses at a closed gate. |
+| Upper left | Targets up to four tiles ahead of the last arrow pressed and waits there to block the player. |
+| Bottom center | Picks a pseudorandom direction and checks alternatives if blocked. |
+
+Four white `O` pellets near the corners turn all active enemies blue for
+about six seconds. They wander during this time. Each blue enemy caught
+adds 100 points to CATCH and sits out the rest of the effect. Enemies
+return home on their next turns after expiry, waiting if the player is
+on their spawn tile.
+
+Two magenta `+` pickups give about four seconds of double movement,
+starting on the next arrow press. Both steps check walls, pickups and
+collisions. A hit ends the boost. An asterisk beside POWER or SPEED
+indicates an active effect. Effects can overlap. Collecting another
+pickup of the same kind refreshes its timer.
+
+The speed pickups are on the third horizontal tunnel near the right
+edge and the first horizontal tunnel near the left edge.
+For power, look just inside any corner. Pickups are single-use per run.
+CATCH counts enemy points only. Regular pellets, levels and leaderboard
+integration are still pending.
+
+### Assembly design
+
+`MOVE_ENEMY` prioritizes the larger horizontal or vertical gap for the
+chaser and blocker. It tries directions until one succeeds, avoiding
+immediate reversals where possible. The blocker uses a spare position
+slot to predict the player's path. Moving tiles are drawn directly
+in text video memory at B800h. `ITEMS` stores
+pickup locations. `COLLECT_ITEM`, `TICK_EFFECTS` and `ADD_CATCH` handle
+collection, timing and scoring.
 
