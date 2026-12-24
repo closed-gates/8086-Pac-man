@@ -4,27 +4,45 @@
     COLS EQU 31
     ROWS EQU 15
     CELLS EQU 465            ; 31 columns x 15 rows
+    PELLETS EQU 228          ; Dots in the maze
 
-    MAZE DB '##### ################### #####'
-         DB '#       #             #       #'
-         DB '# ### # # ##### ##### # # ### #'
-         DB '      #     #     #     #      '
-         DB '### # ##### # ### # ##### # ###'
-         DB '#   #   #   #     #   #   #   #'
-         DB '# ##### # # ####### # # ##### #'
-         DB '                               '
-         DB '# ### # ### ####### ### # ### #'
-         DB '#   # #   #         #   # #   #'
-         DB '### # ### # ### ### # ### # ###'
-         DB '    #     #   # #   #     #    '
-         DB '# ### # # ### # # ### # # ### #'
-         DB '#       #             #       #'
-         DB '##### ################### #####'
+    MAZE DB '#####.###################.#####'
+         DB '# ......#.............#...... #'
+         DB '#.###.#.#.#####.#####.#.#.###.#'
+         DB '... ..#.. ..#.....#.. ..#......'
+         DB '###.#.#####.#.###.#.#####.#.###'
+         DB '#...#...#...#.....#...#...#...#'
+         DB '#.#####.#.#.#######.#.#.#####.#'
+         DB '.......... .... ...............'
+         DB '#.###.#.###.#######.###.#.###.#'
+         DB '#...#.#...#.........#...#.#...#'
+         DB '###.#.###.#.###.###.#.###.#.###'
+         DB '....#.. ..#...#.#...#.. ..# ...'
+         DB '#.###.#.#.###.#.#.###.#.#.###.#'
+         DB '# ......#.............#...... #'
+         DB '#####.###################.#####'
+
+    ; Sakib: the same maze again. The next level gets its dots back from here.
+    FULL_MAZE DB '#####.###################.#####'
+              DB '# ......#.............#...... #'
+              DB '#.###.#.#.#####.#####.#.#.###.#'
+              DB '... ..#.. ..#.....#.. ..#......'
+              DB '###.#.#####.#.###.#.#####.#.###'
+              DB '#...#...#...#.....#...#...#...#'
+              DB '#.#####.#.#.#######.#.#.#####.#'
+              DB '.......... .... ...............'
+              DB '#.###.#.###.#######.###.#.###.#'
+              DB '#...#.#...#.........#...#.#...#'
+              DB '###.#.###.#.###.###.#.###.#.###'
+              DB '....#.. ..#...#.#...#.. ..# ...'
+              DB '#.###.#.#.###.#.#.###.#.#.###.#'
+              DB '# ......#.............#...... #'
+              DB '#####.###################.#####'
 
     ; Word offsets in each array: player 0, enemies 2,4,6,8.
     HOME DW 7*COLS+10, 7*COLS+4, 7*COLS+26, 3*COLS+5, 13*COLS+15
     POSITIONS DW 6 DUP(0)    ; Last slot is a temporary search position
-    ; Nafiz: pickup tiles, effect durations in playable ticks and catch score.
+    ; Nafiz: pickup tiles and effect durations in playable ticks.
     ITEMS DW 32,60,404,432, 96,368
     POWER_LEFT DW 0
     BOOST_LEFT DW 0
@@ -32,7 +50,7 @@
     PHASE DB 0              ; Even slots for player, odd for one enemy
     HEADING DW 1
     RANDOM_STATE DW 1
-    STATUS_TEXT DB 'CATCH 00000   POWER -   SPEED -'
+    STATUS_TEXT DB 'SCORE 00000   POWER -   SPEED -'
     DIRECTIONS DW 1,-1,COLS,-COLS
     STARTED DB 0
     CHOICES DW 4 DUP(0)
@@ -42,13 +60,27 @@
     GATE_TIME DW 73
     TURN_INDEX DW 2
     LAST_TICK DW 0
-    TITLE_TEXT DB 'MAZE RUN                LIVES 3'
+    TITLE_TEXT DB 'MAZE RUN      LEVEL 1   LIVES 3'
     HELP_TEXT DB 'Arrows or WASD          Esc quit'
     END_TEXT DB 'GAME OVER     Press Esc to quit '
 
     ; Group A: upper left, center, lower right. Group B: opposite diagonal.
     GATES DW 102, 232, 364, 114, 348
     OPEN_GROUP DB 'A'
+
+    ; Sakib, Feature 4: pellets and levels.
+    LEVEL DB 1
+    PELLETS_LEFT DW 0
+    ENEMY_TIME DB 0          ; Saved up for enemy moves
+
+    ; Sakib, Feature 6: score, bonuses and leaderboard.
+    SCORE DW 0
+    STREAK DW 0              ; Pellets eaten in a row
+    CATCH_POINTS DW 0        ; Value of the next enemy caught
+    SCORES DW 5 DUP(0)       ; Best score first
+    FILE_NAME DB 'SCORES.DAT',0
+    BOARD_TITLE DB 'TOP SCORES'
+    RANK_TEXT DB '1. 00000'
 
 .CODE
 MAIN PROC
@@ -73,22 +105,9 @@ MAIN PROC
     MOV CX,32
     MOV BL,07H
     CALL PRINT_LINE
-    LEA BP,MAZE
-    MOV DX,0418H
-    MOV CX,COLS
-    MOV BL,0BH
-DRAW_ROW:
-    CALL PRINT_LINE
-    ADD BP,COLS
-    INC DH
-    CMP DH,4+ROWS
-    JB DRAW_ROW
-
-    CALL PLACE_ITEMS
-    CALL SHOW_STATUS
-    CALL RESET_ACTORS
-    CALL UPDATE_GATES
-    CALL DRAW_ACTORS
+    CALL START_LEVEL
+    CALL LOAD_SCORES
+    CALL SHOW_BOARD
     XOR AH,AH
     INT 1AH
     MOV LAST_TICK,DX
@@ -187,6 +206,11 @@ ACCEPT_TURN:
     MOV STARTED,1
     CALL CLEAR_TILE
     CALL COLLECT_ITEM
+    CMP PELLETS_LEFT,0
+    JNE SAME_LEVEL
+    CALL NEXT_LEVEL
+    RET
+SAME_LEVEL:
     CALL CONTACT
     JC PLAYER_DONE
     MOV AX,POSITIONS[0]
@@ -284,7 +308,13 @@ PLAYER_DUE:
     CALL PLAYER_STEP
 WAIT_SLOT:
     RET
+    ; One enemy move costs 4. Level 1 saves up 4 per turn, level 2 saves up 5...
 PATROL:
+    MOV AL,LEVEL
+    ADD AL,3
+    ADD ENEMY_TIME,AL
+NEXT_ENEMY:
+    SUB ENEMY_TIME,4
     MOV SI,TURN_INDEX
     ADD TURN_INDEX,2
     CMP TURN_INDEX,10
@@ -319,6 +349,8 @@ ACTIVE_ENEMY:
 PAINT_ENEMY:
     CALL PAINT_X
 NO_STEP:
+    CMP ENEMY_TIME,4
+    JAE NEXT_ENEMY          ; Enough saved for another move
     RET
 ADVANCE ENDP
 
@@ -339,7 +371,7 @@ LOSE_LIFE:
     JE HARMFUL
     MOV POSITIONS[SI],CELLS
     CALL ADD_CATCH
-    JMP CHECK_ENEMY
+    JMP CONTACT             ; ADD_CATCH changed AX, so start again
 HARMFUL:
     MOV BOOST_LEFT,0
     CALL SHOW_STATUS
@@ -364,6 +396,8 @@ GAME_OVER:
     MOV CX,32
     MOV BL,0CH
     CALL PRINT_LINE
+    CALL SAVE_SCORE
+    CALL SHOW_BOARD
     STC
     RET
 CONTACT ENDP
@@ -372,6 +406,8 @@ RESET_ACTORS PROC
     MOV STARTED,0
     MOV PHASE,0
     MOV REQUESTED,0
+    MOV ENEMY_TIME,0
+    MOV STREAK,0
     MOV HEADING,1
     MOV TURN_INDEX,2
     MOV STEPS[2],1
@@ -405,6 +441,9 @@ CLEAR_TILE PROC
     MOV DI,AX
     MOV BX,0720H
     CMP MAZE[DI],' '
+    JE PAINT_TILE
+    MOV BX,0B2EH            ; Pellet
+    CMP MAZE[DI],'.'
     JE PAINT_TILE
     MOV BX,0F4FH
     CMP MAZE[DI],'O'
@@ -519,20 +558,29 @@ PLACE_ITEMS ENDP
 
 COLLECT_ITEM PROC
     MOV DI,POSITIONS[0]
+    CMP MAZE[DI],'.'
+    JNE TEST_POWER
+    CALL EAT_PELLET
+    RET
+TEST_POWER:
     CMP MAZE[DI],'O'
     JNE TEST_SPEED
     MOV MAZE[DI],' '
     MOV POWER_LEFT,182       ; About 45 normal movement opportunities
     CALL DRAW_ENEMIES
-    CALL SHOW_STATUS
+    MOV CATCH_POINTS,100    ; First enemy of this power-up
+    MOV AX,50
+    CALL ADD_SCORE
     RET
 TEST_SPEED:
     CMP MAZE[DI],'+'
-    JNE ITEM_DONE
+    JNE EMPTY_TILE
     MOV MAZE[DI],' '
     MOV BOOST_LEFT,110       ; 54 faster steps before expiration
     CALL SHOW_STATUS
-ITEM_DONE:
+    RET
+EMPTY_TILE:
+    MOV STREAK,0            ; Nothing to eat here, so the streak ends
     RET
 COLLECT_ITEM ENDP
 
@@ -560,19 +608,11 @@ EFFECT_DONE:
     RET
 TICK_EFFECTS ENDP
 
-; Increment the hundreds digit, carrying into the higher digits.
+; Sakib, Feature 6. Enemies in one power-up give 100, 200, 400, 800.
 ADD_CATCH PROC
-    MOV DI,8
-CARRY_DIGIT:
-    INC STATUS_TEXT[DI]
-    CMP STATUS_TEXT[DI],'9'
-    JBE SCORE_READY
-    MOV STATUS_TEXT[DI],'0'
-    DEC DI
-    CMP DI,6
-    JAE CARRY_DIGIT
-SCORE_READY:
-    CALL SHOW_STATUS
+    MOV AX,CATCH_POINTS
+    SHL CATCH_POINTS,1
+    CALL ADD_SCORE
     RET
 ADD_CATCH ENDP
 
@@ -762,4 +802,167 @@ PRINT_LINE PROC
     INT 10H
     RET
 PRINT_LINE ENDP
+
+; Sakib, Feature 4. DI = the player's tile.
+; A pellet gives 10 points plus 1 for each pellet before it in the streak.
+EAT_PELLET PROC
+    MOV MAZE[DI],' '
+    DEC PELLETS_LEFT
+    MOV AX,10
+    ADD AX,STREAK
+    CMP STREAK,10           ; The bonus stops growing at 10
+    JE STREAK_FULL
+    INC STREAK
+STREAK_FULL:
+    CALL ADD_SCORE
+    RET
+EAT_PELLET ENDP
+
+; All pellets are eaten. Raise the level and fill the maze again.
+NEXT_LEVEL PROC
+    CMP LEVEL,9             ; One digit on the screen
+    JE SHOW_LEVEL
+    INC LEVEL               ; ADVANCE also uses this as the enemy speed
+SHOW_LEVEL:
+    MOV DX,022CH
+    MOV BH,0EH
+    MOV BL,LEVEL
+    ADD BL,'0'
+    CALL PUT_CHAR
+    MOV POWER_LEFT,0
+    MOV BOOST_LEFT,0
+    LEA SI,FULL_MAZE
+    LEA DI,MAZE
+    MOV CX,CELLS/2          ; Words. The last tile is always a wall
+    CLD
+    REP MOVSW
+    CALL START_LEVEL
+    RET
+NEXT_LEVEL ENDP
+
+; Draw the maze and put everyone at the start. Used by every level.
+START_LEVEL PROC
+    MOV PELLETS_LEFT,PELLETS
+    LEA BP,MAZE
+    MOV DX,0418H
+    MOV CX,COLS
+    MOV BL,0BH
+DRAW_ROW:
+    CALL PRINT_LINE
+    ADD BP,COLS
+    INC DH
+    CMP DH,4+ROWS
+    JB DRAW_ROW
+
+    CALL PLACE_ITEMS
+    CALL SHOW_STATUS
+    CALL RESET_ACTORS
+    CALL UPDATE_GATES
+    CALL DRAW_ACTORS
+    RET
+START_LEVEL ENDP
+
+; Sakib, Feature 6. Add AX points and show the score.
+ADD_SCORE PROC
+    ADD AX,SCORE
+    JNC SCORE_OK
+    MOV AX,65535            ; Largest number in a word
+SCORE_OK:
+    MOV SCORE,AX
+    LEA DI,STATUS_TEXT[10]
+    CALL TO_DIGITS
+    CALL SHOW_STATUS
+    RET
+ADD_SCORE ENDP
+
+; Write AX as 5 digits. DI = place of the last digit.
+TO_DIGITS PROC
+    MOV BX,10
+    MOV CX,5
+NEXT_DIGIT:
+    XOR DX,DX
+    DIV BX                  ; DX = last digit, AX = the rest
+    ADD DL,'0'
+    MOV [DI],DL
+    DEC DI
+    LOOP NEXT_DIGIT
+    RET
+TO_DIGITS ENDP
+
+; Read the old scores. Check first that the file exists, because
+; emu8086 shows an error window when a missing file is opened.
+LOAD_SCORES PROC
+    MOV AX,4300H            ; Get file attributes. Carry = no file
+    LEA DX,FILE_NAME
+    INT 21H
+    JC NO_FILE
+    MOV AX,3D00H            ; Open for reading
+    INT 21H
+    JC NO_FILE
+    MOV BX,AX
+    MOV AH,3FH              ; Read 5 words
+    MOV CX,10
+    LEA DX,SCORES
+    INT 21H
+    MOV AH,3EH              ; Close
+    INT 21H
+NO_FILE:
+    RET
+LOAD_SCORES ENDP
+
+; Put the new score in its rank, then save the list.
+SAVE_SCORE PROC
+    MOV AX,SCORE
+    XOR SI,SI
+NEXT_RANK:
+    CMP AX,SCORES[SI]
+    JBE KEEP_RANK
+    XCHG AX,SCORES[SI]      ; The lower score moves down one rank
+KEEP_RANK:
+    ADD SI,2
+    CMP SI,10
+    JB NEXT_RANK
+
+    MOV AH,3CH              ; Create the file
+    XOR CX,CX
+    LEA DX,FILE_NAME
+    INT 21H
+    JC NOT_SAVED
+    MOV BX,AX
+    MOV AH,40H              ; Write 5 words
+    MOV CX,10
+    LEA DX,SCORES
+    INT 21H
+    MOV AH,3EH              ; Close
+    INT 21H
+NOT_SAVED:
+    RET
+SAVE_SCORE ENDP
+
+; Show the 5 best scores to the right of the maze.
+SHOW_BOARD PROC
+    LEA BP,BOARD_TITLE
+    MOV DX,063CH
+    MOV CX,10
+    MOV BL,0EH
+    CALL PRINT_LINE
+    MOV RANK_TEXT,'1'
+    XOR SI,SI
+SHOW_RANK:
+    MOV AX,SCORES[SI]
+    LEA DI,RANK_TEXT[7]
+    CALL TO_DIGITS
+    MOV BX,SI
+    MOV DX,083CH            ; Rows 8, 10, 12, 14, 16
+    ADD DH,BL
+    LEA BP,RANK_TEXT
+    MOV CX,8
+    MOV BL,0FH
+    CALL PRINT_LINE
+    INC RANK_TEXT
+    ADD SI,2
+    CMP SI,10
+    JB SHOW_RANK
+    RET
+SHOW_BOARD ENDP
 END MAIN
