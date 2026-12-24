@@ -8,15 +8,15 @@ three lives. Use the tunnels to escape when a gate cuts off your route.
 
 1. Open [Ibsan.asm](Ibsan.asm) and choose **Emulate** or press **F5**.
 2. Set **step delay** to **0 ms** and choose **Run**.
-3. Click the emulator screen. Use the **arrow keys** or **WASD** to move one tile per
-   keypress and **Esc** to quit.
+3. Click the emulator screen. Use the **arrow keys** or **WASD** to steer.
+   Tap once to keep moving. Queue a turn before a junction. Press **Esc** to quit.
 
 ## How to play
 
 - Five two-way tunnels connect opposite edges for both the player and enemies.
   Three cross the maze horizontally and two connect the top and bottom.
   Walk through a gap in the border and keep moving outward to cross.
-- Five gates switch about every four seconds. The upper-left, center and
+- Five gates switch every 73 BIOS ticks (about four seconds), even while waiting to start a life. The upper-left, center and
   lower-right gates start open. When they close, the other two open.
   Green `=` means open and red `#` means closed. An occupied gate waits
   until the last character leaves without delaying the others.
@@ -28,7 +28,8 @@ three lives. Use the tunnels to escape when a gate cuts off your route.
 
 Start with **Left** or **Right** (A or D). Walls block Up and Down at
 spawn. Enemies wait for a successful move at the start of each life.
-Press Right once and stop moving to test collision and respawning.
+Before moving, watch the lower-right gate alternate between green and red.
+Tap Right and immediately tap Up to turn at the next opening.
 
 ## Project status
 
@@ -48,22 +49,29 @@ The four enemies start at different locations and take turns moving.
 
 | Starting location | Behavior |
 | --- | --- |
-| Left of the player | Chases the player by favoring nearby tiles closer to them. |
+| Left of the player | Picks a pseudorandom direction and avoids reversing unless trapped. |
 | Right of the player | Patrols the middle row through the side tunnels and reverses at a closed gate. |
-| Upper left | Targets up to four tiles ahead of the last arrow pressed and waits there to block the player. |
-| Bottom center | Picks a pseudorandom direction and checks alternatives if blocked. |
+| Upper left | Targets up to four tiles ahead of the current travel direction and waits there to block the player. |
+| Bottom center | Chases the current player position, prioritizing the larger gap. |
 
 Four white `O` pellets near the corners turn all active enemies blue for
-about six seconds. They wander during this time. Each blue enemy caught
-adds 100 points to CATCH and sits out the rest of the effect. Enemies
-return home on their next turns after expiry, waiting if the player is
-on their spawn tile.
+182 game ticks (about 10 seconds at full speed). The patroller stays
+on its lane while the others wander. Each blue enemy caught adds 100
+points to CATCH and sits out the rest of the effect. Enemies return
+on their next turns after expiry once their home tiles are free.
 
-Two magenta `+` pickups give about four seconds of double movement,
-starting on the next arrow press. Both steps check walls, pickups and
-collisions. A hit ends the boost. An asterisk beside POWER or SPEED
+Two magenta `+` pickups double the automatic movement rate for 110 game
+ticks (about 6 seconds at full speed). A magenta or light gray background
+behind an enemy indicates a boost or power pellet underneath it.
+A hit ends the boost. An asterisk beside POWER or SPEED
 indicates an active effect. Effects can overlap. Collecting another
 pickup of the same kind refreshes its timer.
+
+The game processes at most one update per BIOS tick. Slower emulation
+stretches the pickup timers so effects survive missed updates. Normal movement
+takes four updates per tile, boosted movement takes two, and each enemy
+gets a turn every eight. Player and enemy turns are staggered. An enemy
+tries another direction if a tile is occupied and waits if trapped.
 
 The speed pickups are on the third horizontal tunnel near the right
 edge and the first horizontal tunnel near the left edge.
