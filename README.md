@@ -10,7 +10,7 @@ off your route.
 1. Open [Ibsan.asm](Ibsan.asm) and choose **Emulate** or press **F5**.
 2. Set **step delay** to **0 ms** and choose **Run**.
 3. Click the emulator screen. Use the **arrow keys** or **WASD** to steer.
-   Tap once to keep moving. Queue a turn before a junction. Press **Esc** to quit.
+   Tap for one tile. Hold to repeat if keyboard repeat is enabled. Press **Esc** to quit.
 
 ## How to play
 
@@ -19,27 +19,35 @@ off your route.
 - Five two-way tunnels connect opposite edges for both the player and enemies.
   Three cross the maze horizontally and two connect the top and bottom.
   Walk through a gap in the border and keep moving outward to cross.
-- Five gates switch every 73 BIOS ticks (about four seconds), even while waiting to start a life. The upper-left, center and
+- Five gates switch once per successful player step, including boosted steps.
+  Waiting, blocked steps and enemy turns leave the gates unchanged. The upper-left, center and
   lower-right gates start open. When they close, the other two open.
   Green `=` means open and red `#` means closed. An occupied gate waits
   until the last character leaves without delaying the others.
 - A red `X` costs one life. You start with three. Each surviving hit resets
   all five characters. The third hit ends play.
-- Enemies take turns moving. The game checks for input between turns.
+- All four enemies get a turn on the first legal step of each life and
+  every regular round after that. Once play starts,
+  enemies keep taking turns even if the player is blocked.
+  Losing a life stops the round immediately.
+- After **Game Over**, press **R** to restart at level 1 with three lives,
+  zero points and a fresh maze. The top five scores carry over. Press **Esc** to quit.
 
 ### Quick check
 
 Start with **Left** or **Right** (A or D). Walls block Up and Down at
 spawn. Enemies wait for a successful move at the start of each life.
-Before moving, watch the lower-right gate alternate between green and red.
-Tap Right and immediately tap Up to turn at the next opening.
+Watch the lower-right gate stay green before moving, turn red after one step
+and return to green after the next.
+Tap Right once and release. The player should stop after one tile while
+enemies keep moving. A blocked direction should leave the player in place.
 
 To see level 2 without eating 228 dots, change `PELLETS EQU 228` to
 `PELLETS EQU 3` for one run. The level then ends after three dots.
 
 ## Project status
 
-The current build covers maze movement, collision detection, timed gates,
+The current build covers maze movement, collision detection, alternating gates,
 tunnels, lives, respawning, enemy behavior, pickups, pellets, levels,
 scoring and a saved leaderboard. It uses BIOS interrupts for the display
 (`INT 10H`), keyboard (`INT 16H`) and clock (`INT 1AH`), and DOS
@@ -53,7 +61,7 @@ scoring and a saved leaderboard. It uses BIOS interrupts for the display
 
 ## Nafiz's features
 
-The four enemies start at different locations and take turns moving.
+Each round visits the four enemies in the order shown below.
 
 | Starting location | Behavior |
 | --- | --- |
@@ -68,7 +76,7 @@ on its lane while the others wander. Each blue enemy caught sits out
 the rest of the effect. Enemies return on their next turns after expiry
 once their home tiles are free.
 
-Two magenta `+` pickups double the automatic movement rate for 110 game
+Two magenta `+` pickups double the player's movement opportunities for 110 game
 ticks (about 6 seconds at full speed). A magenta or light gray background
 behind an enemy indicates a boost or power pellet underneath it.
 A hit ends the boost. An asterisk beside POWER or SPEED
@@ -76,9 +84,12 @@ indicates an active effect. Effects can overlap. Collecting another
 pickup of the same kind refreshes its timer.
 
 The game processes at most one update per BIOS tick. Slower emulation
-stretches the pickup timers so effects survive missed updates. Normal movement
-takes four updates per tile, boosted movement takes two, and at level 1
-each enemy gets a turn every eight. Player and enemy turns are staggered.
+stretches the pickup timers so effects survive missed updates. Every four
+updates, the player can move first, then all four enemies act in sequence.
+A speed boost gives the player an extra movement opportunity halfway through
+each round. Each opportunity uses the latest pending direction once. Without
+a new key, the player stays still. Enemies keep their usual pace.
+Catching a blue enemy lets the remaining enemies act.
 An enemy tries another direction if a tile is occupied and waits if trapped.
 
 The speed pickups are on the third horizontal tunnel near the right
@@ -94,9 +105,9 @@ player's start tile have none. Eating the last dot starts the next level:
 the dots and pickups return and everyone goes back to the start. Lives and
 score are kept.
 
-Each level up to 9 gives the enemies a quarter of a move more per turn. The
-player's speed stays the same. Enemies are as fast as the player at level 5
-and faster after that, so every level is harder.
+At level 1 each enemy gets one turn per regular player step. Each level
+adds a quarter of an enemy round per regular step, up to three rounds at level 9.
+The player's speed stays the same.
 
 ### Score
 
@@ -128,9 +139,10 @@ pickup locations. `COLLECT_ITEM`, `TICK_EFFECTS` and `ADD_CATCH` handle
 collection, timing and scoring.
 
 `EAT_PELLET` erases a dot from `MAZE` and counts `PELLETS_LEFT` down. At
-zero, `NEXT_LEVEL` raises `LEVEL`, copies `FULL_MAZE` over `MAZE` and calls
-`START_LEVEL` to draw it. One enemy move costs 4. `ADVANCE` adds `LEVEL` + 3
-to `ENEMY_TIME` every turn and moves enemies until less than 4 is left.
+zero, `NEXT_LEVEL` raises `LEVEL` and calls `START_LEVEL`. Both level changes
+and restarts use `START_LEVEL` to restore and draw the maze.
+One full enemy round costs 4. `PLAY_ROUND` adds
+`LEVEL` + 3 to `ENEMY_TIME` per regular step and runs rounds until less than 4 is left.
 If you change the maze, change both copies and the `PELLETS` count.
 
 `ADD_SCORE` adds AX to `SCORE`, and `TO_DIGITS` turns a number into text by

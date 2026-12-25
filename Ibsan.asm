@@ -47,7 +47,7 @@
     POWER_LEFT DW 0
     BOOST_LEFT DW 0
     REQUESTED DW 0
-    PHASE DB 0              ; Even slots for player, odd for one enemy
+    PHASE DB 0              ; Full round every four updates, boost halfway
     HEADING DW 1
     RANDOM_STATE DW 1
     STATUS_TEXT DB 'SCORE 00000   POWER -   SPEED -'
@@ -57,12 +57,10 @@
     ACTOR_SLOT DW 0
     STEPS DW 0, 1, -1, COLS, -1
     LIVES DB 3
-    GATE_TIME DW 73
-    TURN_INDEX DW 2
     LAST_TICK DW 0
     TITLE_TEXT DB 'MAZE RUN      LEVEL 1   LIVES 3'
     HELP_TEXT DB 'Arrows or WASD          Esc quit'
-    END_TEXT DB 'GAME OVER     Press Esc to quit '
+    END_TEXT DB 'GAME OVER   R restart   Esc quit'
 
     ; Group A: upper left, center, lower right. Group B: opposite diagonal.
     GATES DW 102, 232, 364, 114, 348
@@ -71,7 +69,7 @@
     ; Sakib, Feature 4: pellets and levels.
     LEVEL DB 1
     PELLETS_LEFT DW 0
-    ENEMY_TIME DB 0          ; Saved up for enemy moves
+    ENEMY_TIME DB 0          ; Four units buy one full enemy round
 
     ; Sakib, Feature 6: score, bonuses and leaderboard.
     SCORE DW 0
@@ -93,7 +91,15 @@ MAIN PROC
     MOV AH,01H
     MOV CX,2000H
     INT 10H
+    CALL LOAD_SCORES
 
+NEW_GAME:
+    MOV LEVEL,1
+    MOV LIVES,3
+    XOR AX,AX
+    MOV SCORE,AX
+    LEA DI,STATUS_TEXT[10]
+    CALL TO_DIGITS
     ; BIOS string output uses ES:BP, DH:DL and CX.
     LEA BP,TITLE_TEXT
     MOV DX,0218H
@@ -106,7 +112,6 @@ MAIN PROC
     MOV BL,07H
     CALL PRINT_LINE
     CALL START_LEVEL
-    CALL LOAD_SCORES
     CALL SHOW_BOARD
     XOR AH,AH
     INT 1AH
@@ -125,9 +130,13 @@ KEY_READY:
     JNE CHECK_LIVES
     JMP QUIT
 CHECK_LIVES:
-    CMP LIVES,0
-    JE POLL
     OR AL,20H
+    CMP LIVES,0
+    JNE MOVE_KEYS
+    CMP AL,'r'
+    JNE POLL
+    JMP NEW_GAME
+MOVE_KEYS:
     MOV BX,-COLS
     CMP AL,'w'
     JE WALK
@@ -152,7 +161,7 @@ WALK:
     MOV REQUESTED,BX
     CMP STARTED,0
     JNE CLOCK_CHECK
-    CALL PLAYER_STEP        ; Start immediately, including after respawn
+    CALL PLAY_ROUND         ; First legal step also gives enemies a turn
     XOR AH,AH
     INT 1AH
     MOV LAST_TICK,DX
@@ -163,17 +172,9 @@ CLOCK_CHECK:
     JE IDLE
     XOR AH,AH
     INT 1AH
-    MOV AX,DX
-    SUB AX,LAST_TICK
+    CMP DX,LAST_TICK
     JE IDLE
     MOV LAST_TICK,DX
-    ; Gates follow BIOS time even when waiting to start another life.
-    SUB GATE_TIME,AX
-    JA CHECK_STARTED
-    MOV GATE_TIME,73
-    XOR OPEN_GROUP,3
-    CALL UPDATE_GATES
-CHECK_STARTED:
     CMP STARTED,0
     JE IDLE
     CALL ADVANCE
@@ -187,22 +188,17 @@ QUIT:
     INT 21H
 MAIN ENDP
 
-; Buffer a turn until the next opening, continuing straight meanwhile.
+; Consume the latest key once, even if the destination is blocked.
 PLAYER_STEP PROC
+    MOV BX,REQUESTED
+    OR BX,BX
+    JZ PLAYER_DONE
+    MOV REQUESTED,0
     XOR SI,SI
     MOV AX,POSITIONS[0]
-    MOV BX,REQUESTED
-    CALL TRY_MOVE
-    JNC ACCEPT_TURN
-    CMP STARTED,0
-    JE PLAYER_DONE
-    CMP BX,HEADING
-    JE PLAYER_DONE
-    MOV BX,HEADING
     CALL TRY_MOVE
     JC PLAYER_DONE
-ACCEPT_TURN:
-    MOV HEADING,BX
+    MOV HEADING,BX          ; Last legal direction for enemy prediction only
     MOV STARTED,1
     CALL CLEAR_TILE
     CALL COLLECT_ITEM
@@ -214,8 +210,11 @@ SAME_LEVEL:
     CALL CONTACT
     JC PLAYER_DONE
     MOV AX,POSITIONS[0]
-    MOV BX,0E40H
+    MOV BX,0E01H
     CALL PUT_TILE
+    ; Switch gates once the player is visible on the new tile.
+    XOR OPEN_GROUP,3
+    CALL UPDATE_GATES
 PLAYER_DONE:
     RET
 PLAYER_STEP ENDP
@@ -298,28 +297,32 @@ ADVANCE PROC
     MOV AX,1
     CALL TICK_EFFECTS
     INC PHASE
+    TEST PHASE,3
+    JZ ROUND_DUE
     TEST PHASE,1
-    JNZ PATROL
-    CMP BOOST_LEFT,0
-    JNE PLAYER_DUE
-    TEST PHASE,2
     JNZ WAIT_SLOT
-PLAYER_DUE:
-    CALL PLAYER_STEP
+    CMP BOOST_LEFT,0
+    JE WAIT_SLOT
+    CALL PLAYER_STEP        ; Bonus step never advances enemy time
+    RET
+ROUND_DUE:
+    CALL PLAY_ROUND
 WAIT_SLOT:
     RET
-    ; One enemy move costs 4. Level 1 saves up 4 per turn, level 2 saves up 5...
-PATROL:
+ADVANCE ENDP
+
+PLAY_ROUND PROC
+    CALL PLAYER_STEP
+    CMP STARTED,0           ; Respawn or level change
+    JE ROUND_DONE
+    CMP LIVES,0
+    JE ROUND_DONE
     MOV AL,LEVEL
     ADD AL,3
     ADD ENEMY_TIME,AL
-NEXT_ENEMY:
+ENEMY_ROUND:
     SUB ENEMY_TIME,4
-    MOV SI,TURN_INDEX
-    ADD TURN_INDEX,2
-    CMP TURN_INDEX,10
-    JB DO_STEP
-    MOV TURN_INDEX,2
+    MOV SI,2
 DO_STEP:
     CMP POSITIONS[SI],CELLS
     JNE ACTIVE_ENEMY
@@ -344,15 +347,22 @@ ACTIVE_ENEMY:
     MOV AX,POSITIONS[SI]
     CMP AX,POSITIONS[0]
     JNE PAINT_ENEMY
+    PUSH SI                 ; CONTACT scans the enemy array using SI
     CALL CONTACT
-    RET
+    POP SI
+    JC ROUND_DONE           ; Stop immediately after losing a life
+    JMP NO_STEP             ; Powered catch, continue with the next enemy
 PAINT_ENEMY:
     CALL PAINT_X
 NO_STEP:
+    ADD SI,2
+    CMP SI,10
+    JB DO_STEP
     CMP ENEMY_TIME,4
-    JAE NEXT_ENEMY          ; Enough saved for another move
+    JAE ENEMY_ROUND
+ROUND_DONE:
     RET
-ADVANCE ENDP
+PLAY_ROUND ENDP
 
 ; Feature 5. Resolve contact after either side moves.
 CONTACT PROC
@@ -409,7 +419,6 @@ RESET_ACTORS PROC
     MOV ENEMY_TIME,0
     MOV STREAK,0
     MOV HEADING,1
-    MOV TURN_INDEX,2
     MOV STEPS[2],1
     MOV STEPS[4],-1
     MOV STEPS[6],COLS
@@ -512,7 +521,7 @@ DRAW_ENEMIES ENDP
 DRAW_ACTORS PROC
     CALL DRAW_ENEMIES
     MOV AX,POSITIONS[0]
-    MOV BX,0E40H            ; Yellow @
+    MOV BX,0E01H            ; Yellow @
     CALL PUT_TILE
     RET
 DRAW_ACTORS ENDP
@@ -829,19 +838,22 @@ SHOW_LEVEL:
     MOV BL,LEVEL
     ADD BL,'0'
     CALL PUT_CHAR
-    MOV POWER_LEFT,0
-    MOV BOOST_LEFT,0
-    LEA SI,FULL_MAZE
-    LEA DI,MAZE
-    MOV CX,CELLS/2          ; Words. The last tile is always a wall
-    CLD
-    REP MOVSW
     CALL START_LEVEL
     RET
 NEXT_LEVEL ENDP
 
-; Draw the maze and put everyone at the start. Used by every level.
+; Restore the board for both a new level and a fresh game.
 START_LEVEL PROC
+    MOV POWER_LEFT,0
+    MOV BOOST_LEFT,0
+    MOV CATCH_POINTS,0
+    LEA SI,FULL_MAZE
+    LEA DI,MAZE
+    MOV CX,CELLS/2
+    CLD
+    REP MOVSW
+    MOVSB                   ; Final byte of the 465-cell maze
+    MOV OPEN_GROUP,'A'
     MOV PELLETS_LEFT,PELLETS
     LEA BP,MAZE
     MOV DX,0418H
